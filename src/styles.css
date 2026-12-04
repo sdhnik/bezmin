@@ -212,3 +212,17 @@ a { color: var(--accent-ink); }
 .tpl-seg button.l-rest { background: var(--rest); color: var(--rest-ink); }
 .tpl-seg button.l-easy { background: var(--easy); color: var(--easy-ink); }
 .tpl-seg button.l-hard { background: var(--accent); color: #fff; }
+
+/* Перший запуск (як у Комори) */
+.welcome { padding-top: calc(8px + var(--safe-t)); }
+.welcome-art { position: relative; height: 330px; flex: none; }
+.welcome-art .ring { position: absolute; left: 50%; top: 40px; width: 260px; height: 260px; margin-left: -130px; border-radius: 50%; background: rgba(255, 255, 255, .65); }
+.welcome-art .core { position: absolute; left: 50%; top: 80px; width: 180px; height: 180px; margin-left: -90px; border-radius: 50%; background: #fff; box-shadow: 0 16px 40px rgba(20, 40, 30, .08); display: grid; place-items: center; }
+.welcome-art .core img { width: 132px; height: 132px; object-fit: contain; border-radius: 30px; }
+.float { position: absolute; border-radius: 22px; display: grid; place-items: center; box-shadow: 0 8px 20px rgba(20, 40, 30, .08); }
+.float img { object-fit: contain; }
+.welcome-title { font-size: 34px; font-weight: 800; letter-spacing: -.02em; padding: 0 8px; }
+.welcome-sub { font-size: 16px; color: #4C524E; padding: 0 8px; }
+.welcome-points { display: flex; flex-direction: column; gap: 14px; padding: 14px 8px 0; }
+.welcome-points div { display: flex; gap: 14px; align-items: center; font-size: 15px; }
+.welcome-points span { width: 40px; height: 40px; border-radius: 12px; background: #fff; display: grid; place-items: center; flex: none; }

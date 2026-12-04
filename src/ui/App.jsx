@@ -7,17 +7,17 @@ import {
   trendSeries, weeklyRate, trendAt, weekStartOf, loadOn, weeksSummary, dailyTarget, dayTargets,
   etaDate, calibration, profileReady, DEFAULTS,
 } from '../core/model.js';
-import { Head, TabBar, SyncButton, GoogleButton, Sheet } from './components.jsx';
+import { Head, TabBar, SyncButton, Sheet } from './components.jsx';
 import { TodayScreen } from './TodayScreen.jsx';
 import { TrendScreen } from './TrendScreen.jsx';
 import { GoalScreen } from './GoalScreen.jsx';
 import { TrainingScreen, DaySheet } from './TrainingScreen.jsx';
 import { ProfileForm } from './ProfileForm.jsx';
 import { SettingsSheet } from './SettingsSheet.jsx';
+import { WelcomeScreen } from './WelcomeScreen.jsx';
 import { fmtToday, fmtKg } from './format.js';
 
 const AUTH = 'Потрібно увійти в Google';
-const BASE = import.meta.env.BASE_URL;
 
 export function App() {
   const [data, setData] = useState(null);
@@ -154,18 +154,7 @@ export function App() {
   const syncBtn = <SyncButton pending={account.pending} connected={connected} status={sync.status} onClick={() => setSheet({ kind: 'settings' })} />;
 
   if (!welcomed) {
-    return (
-      <main class="screen no-tabs">
-        <div class="hero">
-          <img src={`${BASE}icons/icon-192.png`} alt="" />
-          <h1>Безмін</h1>
-          <p>Щоранку вага й одне питання про перекуси. Безмін рахує тренд і добову ціль, яку потім бере Піч.</p>
-        </div>
-        <GoogleButton onSignIn={signIn} />
-        <p class="hint center">Дані зберігаються у вашій таблиці «Господа» на Google Drive — тій самій, що в Коморі та Печі.</p>
-        <button class="link-btn" onClick={async () => { await setMeta('welcomed', true); setWelcomed(true); }}>Почати без входу</button>
-      </main>
-    );
+    return <WelcomeScreen onSignIn={signIn} onStart={async () => { await setMeta('welcomed', true); setWelcomed(true); }} />;
   }
 
   if (!data.profile && !profileLater) {
