@@ -16,7 +16,7 @@ export function SettingsSheet({ account, sync, pending, onClose, onSignIn, onSyn
     <Sheet title="Безмін" onClose={onClose}>
       <div class="facts">
         <div class="fact"><span>Google</span><b>{account.email ? `${account.email}${account.signedIn ? '' : ' · вхід минув'}` : 'не ввійшли'}</b></div>
-        <div class="fact"><span>Таблиця</span><b>{connected ? <a href={`https://docs.google.com/spreadsheets/d/${account.sheetId}/edit`} target="_blank" rel="noopener">«Господа»</a> : 'не підключено'}</b></div>
+        <div class="fact"><span>Таблиця</span><b>{connected ? <a href={`https://docs.google.com/spreadsheets/d/${account.sheetId}/edit`} target="_blank" rel="noopener">«Господа» <span aria-hidden="true">↗</span></a> : 'не підключено'}</b></div>
         <div class="fact"><span>Синхронізація</span><b>{fmtTime(sync.lastSync)}</b></div>
         {pending > 0 && <div class="fact"><span>Чекає запису</span><b>{pending}</b></div>}
         {sync.status === 'error' && <div class="fact"><span>Помилка</span><b style={{ color: 'var(--urgent)' }}>{sync.error}</b></div>}
