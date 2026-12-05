@@ -82,7 +82,9 @@ export function App() {
       runSync();
     };
     document.addEventListener('visibilitychange', wake);
-    return () => document.removeEventListener('visibilitychange', wake);
+    // Токен Google живе годину: перший дотик після паузи сам продовжує вхід, без кнопки «Увійти».
+    const stopKeep = hospoda.keepSignedIn(() => runSync());
+    return () => { stopKeep(); document.removeEventListener('visibilitychange', wake); };
   }, []);
 
   // Зміна → локально, у чергу ядра, і спроба відправити.
