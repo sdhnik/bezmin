@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { Ico } from './components.jsx';
 import { WeekChart } from './charts.jsx';
-import { fmtKg, fmtSigned, parseKg, SNACK_NAME, LOAD_NAME, plural } from './format.js';
+import { fmtKg, fmtSigned, fmtKcal, parseKg, SNACK_NAME, LOAD_NAME, plural } from './format.js';
 
 const BASE = import.meta.env.BASE_URL;
 const SNACKS = [
@@ -9,10 +9,11 @@ const SNACKS = [
   { id: 'small', name: 'Малий', sub: 'фрукт чи йогурт', tint: '#FFF4DC', img: 'apple' },
   { id: 'medium', name: 'Середній', sub: 'жменя горіхів', tint: '#F6EFE4', img: 'nuts' },
   { id: 'large', name: 'Великий', sub: 'бутерброд, випічка', tint: '#F8ECDD', img: 'croissant' },
+  { id: 'out', name: 'Їв поза домом', sub: 'кафе, гості, ≈ 800 ккал', tint: '#FBE9E4', img: 'pizza', wide: true },
 ];
 
 /** Ранок: вага й перекуси; після запису — підсумок дня. */
-export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, calib, load, loadChanged, onSave, onTrend, onLoad }) {
+export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, calib, eaten, load, loadChanged, onSave, onTrend, onLoad }) {
   const [editing, setEditing] = useState(false);
   if (entry && !editing) {
     return (
@@ -25,6 +26,8 @@ export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, cali
           </span>
           <button class="link-btn" onClick={() => setEditing(true)}>Виправити</button>
         </section>
+
+        {eaten && <Eaten eaten={eaten} />}
 
         <section class="card">
           <div class="card-h">
@@ -80,9 +83,10 @@ function EntryForm({ entry, lastKg, load, loadChanged, onLoad, onSave, onCancel 
 
       <section class="card">
         <div class="card-h"><h2>Вчора були перекуси?</h2></div>
+        <p class="hint" style={{ padding: 0, marginTop: 4 }}>Те, що не готувалося в Печі. Розмір на око: похибку вирівняє тренд ваги.</p>
         <div class="snacks">
           {SNACKS.map((s) => (
-            <button key={s.id} class="choice" aria-pressed={snack === s.id ? 'true' : 'false'} onClick={() => setSnack(s.id)}>
+            <button key={s.id} class={`choice${s.wide ? ' wide' : ''}`} aria-pressed={snack === s.id ? 'true' : 'false'} onClick={() => setSnack(s.id)}>
               <span class="choice-ico" style={{ background: s.tint }}>
                 {s.img ? <img src={`${BASE}icons/items/${s.img}.webp`} alt="" /> : <Ico name="check" color="#3FA374" width={2.2} size={20} />}
               </span>
@@ -125,3 +129,28 @@ export function Calibration({ calib }) {
   );
 }
 
+
+/** Вчора з'їдено: страви з Печі + перекус, поруч із ціллю дня. */
+function Eaten({ eaten }) {
+  const d = eaten.day;
+  const pct = d && eaten.target ? Math.min(100, Math.round((d.total / eaten.target) * 100)) : 0;
+  return (
+    <section class="card">
+      <div class="card-h"><h2>Вчора з'їдено</h2>{eaten.target && <span>ціль {fmtKcal(eaten.target)} ккал</span>}</div>
+      {d && d.dishes > 0 ? (
+        <>
+          <div class="big-num"><b>{fmtKcal(d.total)}</b><span>ккал</span>
+            {eaten.target && <span class={`pill ${d.total > eaten.target + 100 ? 'up' : ''}`}>{d.total > eaten.target ? '+' : '−'}{fmtKcal(Math.abs(d.total - eaten.target))}</span>}
+          </div>
+          {eaten.target && <div class={`track${d.total > eaten.target ? ' over' : ''}`}><i style={{ width: `${pct}%` }} /></div>}
+          <p class="hint" style={{ padding: 0, marginTop: 8 }}>
+            {d.dishes} {plural(d.dishes, ['страва', 'страви', 'страв'])} з Печі: {fmtKcal(d.meals)} ккал, білок {Math.round(d.protein)} г{d.snack ? `; ${SNACK_NAME[d.snackId]} ≈ ${fmtKcal(d.snack)}` : ''}
+          </p>
+        </>
+      ) : (
+        <p class="hint" style={{ padding: 0, marginTop: 6 }}>Піч не записала вчора страв{d?.snack ? `, лише ${SNACK_NAME[d.snackId]} ≈ ${fmtKcal(d.snack)} ккал` : ''}. Такі дні не рахуються в норму.</p>
+      )}
+      {eaten.week && <p class="hint" style={{ padding: 0, marginTop: 4 }}>За тиждень у середньому {fmtKcal(eaten.week.avg)} ккал ({eaten.week.days} {plural(eaten.week.days, ['день', 'дні', 'днів'])} зі стравами).</p>}
+    </section>
+  );
+}

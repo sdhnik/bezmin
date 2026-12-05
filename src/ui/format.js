@@ -13,7 +13,7 @@ export const LOAD_DESC = {
   easy: 'спокійний біг до 45 хв, йога, розтяжка',
   hard: 'біг від години, інтервали, темп, силове',
 };
-export const SNACK_NAME = { none: 'без перекусів', small: 'малий перекус', medium: 'середній перекус', large: 'великий перекус' };
+export const SNACK_NAME = { none: 'без перекусів', small: 'малий перекус', medium: 'середній перекус', large: 'великий перекус', out: 'їжа поза домом' };
 
 const parts = (iso) => iso.split('-').map(Number);
 

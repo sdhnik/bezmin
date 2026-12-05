@@ -1,6 +1,7 @@
 // Дані Безміна: локальна копія + запис змін у таблицю «Господа» через ядро.
 //
-// Вкладки (src/schema.js у sdhnik/hospoda): weights, trainingWeek, trainingOverrides, dietTarget, settings.
+// Вкладки (src/schema.js у sdhnik/hospoda): weights, trainingWeek, trainingOverrides, dietTarget, settings;
+// cooklog (журнал Печі) лише читається: калорії приготованих страв.
 // Ключі рядків: weights.id = дата, trainingWeek.id = день тижня (1–7), trainingOverrides.id = дата,
 // dietTarget.id = понеділок тижня, settings.id = 'bezmin.profile' | 'bezmin.goal' (+ спільний floorKcalDay).
 
@@ -14,6 +15,7 @@ export const EMPTY = {
   weekSet: false, // розклад ще не зберігався в таблиці
   overrides: [],
   targets: [],
+  meals: [], // з журналу Печі: { id, date, kcal, protein }
   profile: null,
   goal: null,
   floorKcalDay: DEFAULTS.floorKcalDay,
@@ -28,6 +30,12 @@ const json = (v) => {
   try { return JSON.parse(v); } catch { return null; }
 };
 const day = (v) => String(v ?? '').slice(0, 10);
+const pad = (n) => String(n).padStart(2, '0');
+/** Час запису журналу (ISO, UTC) → дата на цьому пристрої: страва о 00:30 за Кіпром — цього дня. */
+const localDay = (v) => {
+  const d = new Date(String(v ?? ''));
+  return Number.isNaN(d.getTime()) ? day(v) : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
 
 export async function loadLocal() {
   return { ...EMPTY, ...(await getMeta('data')) };
@@ -53,9 +61,12 @@ export function fromSheet(r, prev = EMPTY) {
     .map((t) => ({ ...t, id: String(t.id || day(t.weekStart)), weekStart: day(t.weekStart), targetKcalDay: num(t.targetKcalDay), proteinMinG: num(t.proteinMinG), loadBonus: num(t.loadBonus), goalKg: num(t.goalKg), ratePctWeek: num(t.ratePctWeek) }))
     .filter((t) => t.weekStart);
   const settings = Object.fromEntries((r.settings || []).map((s) => [s.id, s.value]));
+  const meals = r.cooklog === undefined ? prev.meals : r.cooklog
+    .map((c) => ({ id: String(c.id || ''), date: localDay(c.at), kcal: num(c.kcal), protein: num(c.protein) }))
+    .filter((c) => c.date && c.kcal > 0);
   return {
     ...prev,
-    weights, week, weekSet, overrides, targets,
+    weights, week, weekSet, overrides, targets, meals,
     profile: json(settings['bezmin.profile']) ?? prev.profile,
     goal: json(settings['bezmin.goal']) ?? prev.goal,
     floorKcalDay: num(settings.floorKcalDay) ?? DEFAULTS.floorKcalDay,
@@ -73,7 +84,7 @@ export async function syncData(h, local) {
   if (!st.sheetId) return null;
   if (!st.signedIn) throw new AuthNeeded();
   await h.sync();
-  const r = await h.read(['weights', 'trainingWeek', 'trainingOverrides', 'dietTarget', 'settings']);
+  const r = await h.read(['weights', 'trainingWeek', 'trainingOverrides', 'dietTarget', 'settings', 'cooklog']);
   const next = fromSheet(Object.fromEntries(Object.entries(r).map(([k, rows]) => [k, rows.map(strip)])), local);
   // Профіль, ціль і розклад, внесені до першого входу, ще не в таблиці — відправляємо їх.
   const remote = new Set(r.settings.filter((s) => s.value).map((s) => s.id));

@@ -227,3 +227,6 @@ a:hover, a:active { text-decoration: underline; text-underline-offset: 3px; }
 .welcome-points { display: flex; flex-direction: column; gap: 14px; padding: 14px 8px 0; }
 .welcome-points div { display: flex; gap: 14px; align-items: center; font-size: 15px; }
 .welcome-points span { width: 40px; height: 40px; border-radius: 12px; background: #fff; display: grid; place-items: center; flex: none; }
+
+.choice.wide { grid-column: 1 / -1; }
+.track.over > i { background: #E0A100; }

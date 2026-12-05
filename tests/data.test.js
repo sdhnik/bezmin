@@ -22,7 +22,7 @@ function fakeHospoda(sheet = {}, { signedIn = true, sheetId = 'S1' } = {}) {
     upsert: async (tab, row) => { queue.push({ tab, kind: 'upsert', row }); },
     remove: async (tab, where) => { queue.push({ tab, kind: 'remove', where }); },
     sync: async () => { while (queue.length) apply(queue.shift()); },
-    read: async (names) => Object.fromEntries(names.map((n) => [n, tabs[n].map((r, i) => ({ ...r, _row: i + 2 }))])),
+    read: async (names) => Object.fromEntries(names.map((n) => [n, (tabs[n] || []).map((r, i) => ({ ...r, _row: i + 2 }))])),
   };
 }
 
@@ -108,5 +108,16 @@ describe('дані Безміна', () => {
     await expect(syncData(h, { ...EMPTY })).rejects.toThrow();
     const none = fakeHospoda({}, { sheetId: '' });
     expect(await syncData(none, { ...EMPTY })).toBeNull();
+  });
+});
+
+describe('журнал Печі', () => {
+  it('калорії страв читаються з cooklog; без калорій — пропускаються', () => {
+    const d = fromSheet({ cooklog: [
+      { id: 'a-0', at: '2026-12-04T07:30:00.000Z', recipeId: 'shakshuka', kcal: '620', protein: '45' },
+      { id: 'a-1', at: '2026-12-04T08:00:00.000Z', recipeId: 'old', kcal: '' },
+    ] });
+    expect(d.meals).toEqual([{ id: 'a-0', date: '2026-12-04', kcal: 620, protein: 45 }]);
+    expect(fromSheet({}, d).meals).toEqual(d.meals);
   });
 });

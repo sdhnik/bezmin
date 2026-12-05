@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   cleanWeights, trendSeries, trendAt, weeklyRate, weekStartOf, loadOn, weeksSummary,
   bmr, activityFactor, dailyTarget, dayTargets, etaDate, calibration, DEFAULT_WEEK,
+  intakeByDay, measuredMaintenance, weekIntake,
 } from '../src/core/model.js';
+import { addDays } from '../src/core/dates.js';
 
 const days = (start, kgs) => kgs.map((kg, i) => {
   const d = new Date(Date.UTC(...start.split('-').map((x, j) => (j === 1 ? x - 1 : +x))) + i * 86400000);
@@ -145,5 +147,49 @@ describe('прогноз і калібрування', () => {
     const s = trendSeries(days('2026-11-26', [85]), '2026-12-04');
     expect(calibration(s, '2026-12-04')).toEqual({ day: 9, of: 21, done: false });
     expect(calibration([], '2026-12-04').day).toBe(0);
+  });
+});
+
+describe("з'їдене й виміряна норма", () => {
+  const weights = (from, days, kgAt, snack = 'small') => Array.from({ length: days }, (_, i) => ({ date: addDays(from, i), kg: kgAt(i), snackYesterday: snack }));
+
+  it('страви за день + перекус із відповіді наступного ранку', () => {
+    const meals = [{ date: '2026-12-04', kcal: 620, protein: 45 }, { date: '2026-12-04', kcal: 700, protein: 50 }, { date: '2026-12-03', kcal: '' }];
+    const w = [{ date: '2026-12-05', kg: 80, snackYesterday: 'out' }, { date: '2026-12-04', kg: 80, snackYesterday: 'none' }];
+    const m = intakeByDay(meals, w);
+    expect(m.get('2026-12-04')).toEqual({ meals: 1320, protein: 95, dishes: 2, snack: 800, snackId: 'out', total: 2120 });
+    expect(m.get('2026-12-03')).toMatchObject({ dishes: 0, snack: 0, total: 0 });
+  });
+
+  it('норма = середнє з’їдене − зміна тренду × 7700 / днів', () => {
+    // 28 днів по 2150 ккал (2000 страви + малий перекус 150), вага рівно падає 0,1 кг/день,
+    // тренд (EWMA) відстає, тож перевіряємо формулу через його фактичну зміну.
+    const from = '2026-11-01';
+    const ws = weights(from, 40, (i) => 85 - 0.1 * i);
+    const meals = Array.from({ length: 30 }, (_, i) => ({ date: addDays(from, i), kcal: 2000 }));
+    const series = trendSeries(ws, '2026-12-05');
+    const r = measuredMaintenance(series, intakeByDay(meals, ws), '2026-11-30');
+    expect(r.days).toBe(28);
+    expect(r.avgIntake).toBe(2150);
+    expect(r.value).toBe(Math.round((2150 - (r.deltaKg * 7700) / r.span) / 10) * 10);
+    expect(r.value).toBeGreaterThan(2500);
+  });
+
+  it('менше 14 днів з даними — норми ще немає', () => {
+    const ws = weights('2026-11-01', 30, () => 80);
+    const meals = Array.from({ length: 10 }, (_, i) => ({ date: addDays('2026-11-10', i), kcal: 1900 }));
+    const r = measuredMaintenance(trendSeries(ws, '2026-11-30'), intakeByDay(meals, ws), '2026-11-30');
+    expect(r).toMatchObject({ value: null, days: 10, needed: 14 });
+  });
+
+  it('виміряна норма замінює формулу в цілі', () => {
+    const t = dailyTarget({ kg: 80, profile: null, week: DEFAULT_WEEK, goal: { goalKg: 75, ratePct: 0.5 }, date: '2026-12-05', measured: 2604 });
+    expect(t).toMatchObject({ maintenance: 2600, source: 'measured', target: 2600 - 440 });
+  });
+
+  it('середнє за тиждень — лише дні зі стравами', () => {
+    const ws = [{ date: '2026-12-05', snackYesterday: 'medium', kg: 80 }];
+    const meals = [{ date: '2026-12-04', kcal: 1500 }, { date: '2026-12-02', kcal: 1700 }];
+    expect(weekIntake(intakeByDay(meals, ws), '2026-12-05')).toEqual({ avg: 1750, days: 2 });
   });
 });

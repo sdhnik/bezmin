@@ -7,7 +7,7 @@ import { addDays, daysBetween, isoWeekday, toDays, fromDays } from './dates.js';
 
 export const ALPHA = 0.1; // згладжування тренду (EWMA): нове зважування важить 10%
 export const KCAL_PER_KG = 7700;
-export const SNACK_KCAL = { none: 0, small: 150, medium: 300, large: 600 };
+export const SNACK_KCAL = { none: 0, small: 150, medium: 300, large: 600, out: 800 }; // out — їжа поза домом (кафе, гості)
 export const LOADS = ['rest', 'easy', 'hard'];
 export const DEFAULT_WEEK = { 1: 'easy', 2: 'rest', 3: 'hard', 4: 'rest', 5: 'hard', 6: 'easy', 7: 'rest' };
 export const DEFAULTS = {
@@ -17,6 +17,8 @@ export const DEFAULTS = {
   ratePct: 0.5, // типовий темп, % ваги на тиждень
   maxRatePct: 1,
   calibrationDays: 21,
+  measureWindow: 28, // виміряна норма: останні 4 тижні…
+  measureMinDays: 14, // …з щонайменше 14 днями, де відомо, що з'їдено
 };
 // Коефіцієнт активності: база для звичайного дня + добавки за тренування в тижневому розкладі.
 export const ACTIVITY = { base: 1.3, easy: 0.025, hard: 0.05, max: 1.7 };
@@ -134,11 +136,13 @@ export const profileReady = (p) => !!(p && Number(p.heightCm) > 100 && Number(p.
  * kg — вага за трендом; goal = { goalKg, ratePct }; prev — ціль минулого тижня (ккал) або null.
  * Повертає { maintenance, deficit, target, proteinMinG, direction, source, limited }.
  */
-export function dailyTarget({ kg, profile, week, goal, prev = null, date, settings = {} }) {
+export function dailyTarget({ kg, profile, week, goal, prev = null, date, settings = {}, measured = null }) {
   const floor = Number(settings.floorKcalDay) || DEFAULTS.floorKcalDay;
   const maxStep = DEFAULTS.maxStepKcal;
-  if (!kg || !profileReady(profile)) return null;
-  const maintenance = round(bmr({ kg, heightCm: Number(profile.heightCm), age: ageOn(profile.birthYear, date), sex: profile.sex }) * activityFactor(week), 10);
+  if (!kg || (!profileReady(profile) && !measured)) return null;
+  // Виміряна точка рівноваги (з'їдене − зміна тренду) замінює оцінку за формулою, щойно є дані.
+  const maintenance = measured ? round(measured, 10)
+    : round(bmr({ kg, heightCm: Number(profile.heightCm), age: ageOn(profile.birthYear, date), sex: profile.sex }) * activityFactor(week), 10);
   const rate = Math.min(Math.max(Number(goal?.ratePct) || DEFAULTS.ratePct, 0), DEFAULTS.maxRatePct);
   const gap = (Number(goal?.goalKg) || kg) - kg;
   const direction = Math.abs(gap) < 0.3 ? 'keep' : gap < 0 ? 'lose' : 'gain';
@@ -153,7 +157,7 @@ export function dailyTarget({ kg, profile, week, goal, prev = null, date, settin
   }
   if (target < floor) { target = floor; limited = 'floor'; }
   const proteinMinG = round(kg * (direction === 'lose' ? 1.6 : 1.4), 5);
-  return { maintenance, deficit, target: round(target, 10), proteinMinG, direction, kgWeek, source: 'formula', limited };
+  return { maintenance, deficit, target: round(target, 10), proteinMinG, direction, kgWeek, source: measured ? 'measured' : 'formula', limited };
 }
 
 /** Розподіл тижневої суми: важкі дні отримують loadBonus за рахунок інших днів. */
@@ -177,4 +181,69 @@ export function calibration(series, today) {
   if (!series.length) return { day: 0, of: DEFAULTS.calibrationDays, done: false };
   const day = Math.min(daysBetween(series[0].date, today) + 1, DEFAULTS.calibrationDays);
   return { day, of: DEFAULTS.calibrationDays, done: day >= DEFAULTS.calibrationDays };
+}
+
+/* ---------- З'їдене: страви з Печі + перекуси ---------- */
+
+/**
+ * З'їдене по днях: Map<date, { meals, protein, dishes, snack, snackId, total }>.
+ * meals — записи журналу Печі { date, kcal, protein } (на одну порцію; дата — коли приготовано).
+ * Перекуси за день D — відповідь із зважування наступного ранку (snackYesterday у записі D+1).
+ * snack = null, якщо відповіді немає; total = страви + перекус (перекус невідомий — лише страви).
+ */
+export function intakeByDay(meals = [], weights = []) {
+  const out = new Map();
+  const day = (date) => {
+    if (!out.has(date)) out.set(date, { meals: 0, protein: 0, dishes: 0, snack: null, snackId: '', total: 0 });
+    return out.get(date);
+  };
+  for (const m of meals) {
+    const k = Number(m.kcal);
+    if (!m.date || !(k > 0)) continue;
+    const d = day(m.date);
+    d.meals += k;
+    d.protein += Number(m.protein) || 0;
+    d.dishes += 1;
+  }
+  for (const w of weights) {
+    if (!w.date || !(w.snackYesterday in SNACK_KCAL)) continue;
+    const d = day(addDays(w.date, -1));
+    d.snack = SNACK_KCAL[w.snackYesterday];
+    d.snackId = w.snackYesterday;
+  }
+  for (const d of out.values()) d.total = d.meals + (d.snack || 0);
+  return out;
+}
+
+/**
+ * Виміряна точка рівноваги, ккал/день: середнє з'їдене − зміна тренду × 7700 / днів.
+ * Беруться дні за останні 4 тижні (до вчора), де є і страви з Печі, і відповідь про перекуси.
+ * Повертає { value|null, days, needed, avgIntake, deltaKg, span }.
+ */
+export function measuredMaintenance(series, intake, today, { window = DEFAULTS.measureWindow, minDays = DEFAULTS.measureMinDays } = {}) {
+  // Дні до першого зважування не рахуються: для них немає тренду.
+  const from = series.length && series[0].date > addDays(today, -window) ? series[0].date : addDays(today, -window);
+  const to = addDays(today, -1);
+  const days = [...intake.entries()]
+    .filter(([d, x]) => d >= from && d <= to && x.dishes > 0 && x.snack !== null)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  const res = { value: null, days: days.length, needed: minDays, avgIntake: null, deltaKg: null, span: 0 };
+  if (!series.length || days.length < minDays) return res;
+  const first = days[0][0];
+  const last = days[days.length - 1][0];
+  // Зміна тренду від ранку першого дня до ранку після останнього (зважування — зранку, до їжі).
+  const before = trendAt(series, addDays(first, -1)) ?? series[0].trend;
+  const after = trendAt(series, addDays(last, 1));
+  const span = daysBetween(first, last) + 1;
+  const avgIntake = days.reduce((a, [, x]) => a + x.total, 0) / days.length;
+  const deltaKg = after - before;
+  return { ...res, value: round(avgIntake - (deltaKg * KCAL_PER_KG) / span, 10), avgIntake: round(avgIntake, 10), deltaKg, span };
+}
+
+/** Середнє з'їдене за 7 днів до вчора включно, лише дні зі стравами з Печі. */
+export function weekIntake(intake, today) {
+  const from = addDays(today, -7);
+  const days = [...intake.entries()].filter(([d, x]) => d >= from && d < today && x.dishes > 0).map(([, x]) => x);
+  if (!days.length) return null;
+  return { avg: round(days.reduce((a, x) => a + x.total, 0) / days.length, 10), days: days.length };
 }
