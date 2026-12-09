@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
+import { parseSnack, snackCode,
   cleanWeights, trendSeries, trendAt, weeklyRate, weekStartOf, loadOn, weeksSummary,
   bmr, activityFactor, dailyTarget, dayTargets, etaDate, calibration, DEFAULT_WEEK,
   intakeByDay, measuredMaintenance, weekIntake,
@@ -159,6 +159,27 @@ describe("з'їдене й виміряна норма", () => {
     const m = intakeByDay(meals, w);
     expect(m.get('2026-12-04')).toEqual({ meals: 1320, protein: 95, dishes: 2, snack: 800, snackId: 'out', total: 2120 });
     expect(m.get('2026-12-03')).toMatchObject({ dishes: 0, snack: 0, total: 0 });
+  });
+
+  it('ласощі порціями: код t3o1, старі відповіді теж читаються', () => {
+    expect(snackCode(3, 1)).toBe('t3o1');
+    expect(snackCode(0)).toBe('t0');
+    expect(parseSnack('t3o1')).toEqual({ treats: 3, out: 1, kcal: 3 * 250 + 800 });
+    expect(parseSnack('t12')).toMatchObject({ treats: 12, out: 0, kcal: 3000 });
+    expect(parseSnack('large')).toMatchObject({ treats: 2, out: 0, kcal: 600, legacy: 'large' });
+    expect(parseSnack('out')).toMatchObject({ out: 1, kcal: 800 });
+    expect(parseSnack('')).toBeNull();
+    expect(parseSnack('t-1')).toBeNull();
+  });
+
+  it('ласощі, записані вдень, рахуються, поки немає ранкової відповіді', () => {
+    const meals = [{ date: '2026-12-09', kcal: 1500 }, { date: '2026-12-08', kcal: 1600 }];
+    const treats = { '2026-12-09': { t: 3, o: 0 }, '2026-12-08': { t: 1, o: 0 } };
+    const w = [{ date: '2026-12-09', kg: 80, snackYesterday: 't2o1' }];
+    const m = intakeByDay(meals, w, treats);
+    expect(m.get('2026-12-09')).toMatchObject({ snack: 750, snackId: 't3', total: 2250 });
+    // Ранкова відповідь важливіша за денний запис.
+    expect(m.get('2026-12-08')).toMatchObject({ snack: 1300, snackId: 't2o1', total: 2900 });
   });
 
   it('норма = середнє з’їдене − зміна тренду × 7700 / днів', () => {

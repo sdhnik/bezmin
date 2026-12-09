@@ -3,11 +3,14 @@
 // Вкладки (src/schema.js у sdhnik/hospoda): weights, trainingWeek, trainingOverrides, dietTarget, settings;
 // cooklog (журнал Печі) лише читається: калорії приготованих страв.
 // Ключі рядків: weights.id = дата, trainingWeek.id = день тижня (1–7), trainingOverrides.id = дата,
-// dietTarget.id = понеділок тижня, settings.id = 'bezmin.profile' | 'bezmin.goal' (+ спільний floorKcalDay).
+// dietTarget.id = понеділок тижня, settings.id = 'bezmin.profile' | 'bezmin.goal' | 'bezmin.treats' (+ спільний floorKcalDay).
+// bezmin.treats — ласощі, записані вдень: JSON { 'YYYY-MM-DD': { t: порцій, o: разів поза домом } } за останні 3 тижні.
+// Остаточна відповідь за день D — weights.snackYesterday у записі D+1 (код «t3o1», див. core/model.js).
 
 import { AuthNeeded } from 'hospoda-core';
 import { getMeta, setMeta } from './db.js';
 import { DEFAULT_WEEK, LOADS, DEFAULTS } from './core/model.js';
+import { addDays } from './core/dates.js';
 
 export const EMPTY = {
   weights: [],
@@ -18,6 +21,7 @@ export const EMPTY = {
   meals: [], // з журналу Печі: { id, date, kcal, protein }
   profile: null,
   goal: null,
+  treats: {},
   floorKcalDay: DEFAULTS.floorKcalDay,
 };
 
@@ -69,6 +73,7 @@ export function fromSheet(r, prev = EMPTY) {
     weights, week, weekSet, overrides, targets, meals,
     profile: json(settings['bezmin.profile']) ?? prev.profile,
     goal: json(settings['bezmin.goal']) ?? prev.goal,
+    treats: json(settings['bezmin.treats']) ?? prev.treats ?? {},
     floorKcalDay: num(settings.floorKcalDay) ?? DEFAULTS.floorKcalDay,
   };
 }
@@ -91,6 +96,7 @@ export async function syncData(h, local) {
   let more = false;
   if (local.profile && !remote.has('bezmin.profile')) { more = true; await h.upsert('settings', { id: 'bezmin.profile', value: JSON.stringify(local.profile) }); }
   if (local.goal && !remote.has('bezmin.goal')) { more = true; await h.upsert('settings', { id: 'bezmin.goal', value: JSON.stringify(local.goal) }); }
+  if (Object.keys(local.treats || {}).length && !remote.has('bezmin.treats')) { more = true; next.treats = local.treats; await h.upsert('settings', { id: 'bezmin.treats', value: JSON.stringify(local.treats) }); }
   await save(next);
   if (more) await h.sync();
   return next;
@@ -102,6 +108,17 @@ export async function saveWeight(h, d, { date, kg, snackYesterday }) {
   const next = { ...d, weights: [...d.weights.filter((w) => w.date !== date), row] };
   await save(next);
   await h.upsert('weights', row);
+  return next;
+}
+
+/** Ласощі за день, записані одразу (вдень). Зберігаються останні 3 тижні. */
+export async function saveTreats(h, d, date, { t = 0, o = 0 }) {
+  const keep = addDays(date, -21);
+  const treats = Object.fromEntries(Object.entries(d.treats || {}).filter(([k]) => k >= keep && k !== date));
+  treats[date] = { t: Math.max(0, t | 0), o: Math.max(0, o | 0) };
+  const next = { ...d, treats };
+  await save(next);
+  await h.upsert('settings', { id: 'bezmin.treats', value: JSON.stringify(treats) });
   return next;
 }
 

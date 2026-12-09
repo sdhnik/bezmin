@@ -68,7 +68,7 @@ export function GoalScreen({ trendNow, goal, target, split, floor, eta, profileO
           {isMeasured
             ? `Норму виміряно за ${measured.days} днів: у середньому з'їдено ${fmtKcal(measured.avgIntake)} ккал, тренд ${fmtSigned(measured.deltaKg)} кг.`
             : measured && measured.days > 0
-              ? `Виміряна норма замінить оцінку, коли буде ${measured.needed} днів зі стравами з Печі й відповіддю про перекуси (зараз ${measured.days}).`
+              ? `Виміряна норма замінить оцінку, коли буде ${measured.needed} днів зі стравами з Печі й відповіддю про ласощі (зараз ${measured.days}).`
               : 'Коли Піч записуватиме калорії страв, за 2–3 тижні оцінку замінить ваша виміряна норма.'}
         </p>
         {profileOk && <button class="link-btn" style={{ padding: 0 }} onClick={onProfile}>Змінити профіль</button>}

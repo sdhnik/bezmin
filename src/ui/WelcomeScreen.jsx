@@ -27,7 +27,7 @@ export function WelcomeScreen({ onSignIn, onStart }) {
       <p class="welcome-sub">Вага без паніки: тренд замість щоденних стрибків.</p>
 
       <div class="welcome-points">
-        <div><span><Ico name="scale" size={20} color="#FF6A3D" width={2} /></span>Щоранку — вага й одне питання про перекуси</div>
+        <div><span><Ico name="scale" size={20} color="#FF6A3D" width={2} /></span>Щоранку — вага й ласощі за вчора</div>
         <div><span><Ico name="trend" size={20} color="#FF6A3D" width={2} /></span>Безмін згладжує стрибки й показує справжній темп</div>
         <div><span><Ico name="target" size={20} color="#FF6A3D" width={2} /></span>І рахує добову ціль, яку потім візьме Піч</div>
       </div>

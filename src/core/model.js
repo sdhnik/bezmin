@@ -7,7 +7,9 @@ import { addDays, daysBetween, isoWeekday, toDays, fromDays } from './dates.js';
 
 export const ALPHA = 0.1; // згладжування тренду (EWMA): нове зважування важить 10%
 export const KCAL_PER_KG = 7700;
-export const SNACK_KCAL = { none: 0, small: 150, medium: 300, large: 600, out: 800 }; // out — їжа поза домом (кафе, гості)
+export const SNACK_KCAL = { none: 0, small: 150, medium: 300, large: 600, out: 800 }; // старі відповіді (до 0.3.0)
+export const TREAT_KCAL = 250; // одна порція ласощів: шматок торта, пів плитки шоколаду, 3 печива…
+export const OUT_KCAL = 800; // один раз їжі поза домом (кафе, гості)
 export const LOADS = ['rest', 'easy', 'hard'];
 export const DEFAULT_WEEK = { 1: 'easy', 2: 'rest', 3: 'hard', 4: 'rest', 5: 'hard', 6: 'easy', 7: 'rest' };
 export const DEFAULTS = {
@@ -185,13 +187,35 @@ export function calibration(series, today) {
 
 /* ---------- З'їдене: страви з Печі + перекуси ---------- */
 
+/** Код відповіді «t3o1» (3 порції ласощів, 1 раз поза домом). */
+export const snackCode = (treats, out = 0) => `t${Math.max(0, treats | 0)}${out > 0 ? `o${out | 0}` : ''}`;
+
+/**
+ * Відповідь про перекуси → { treats, out, kcal } або null, якщо відповіді немає.
+ * Старі коди (none/small/medium/large/out) теж читаються: treats — найближча кількість порцій.
+ */
+export function parseSnack(code) {
+  const c = String(code ?? '');
+  if (c in SNACK_KCAL) {
+    const out = c === 'out' ? 1 : 0;
+    const kcal = SNACK_KCAL[c];
+    return { treats: out ? 0 : Math.round(kcal / TREAT_KCAL), out, kcal, legacy: c };
+  }
+  const m = /^t(\d+)(?:o(\d+))?$/.exec(c);
+  if (!m) return null;
+  const treats = Number(m[1]);
+  const out = Number(m[2] || 0);
+  return { treats, out, kcal: treats * TREAT_KCAL + out * OUT_KCAL };
+}
+
 /**
  * З'їдене по днях: Map<date, { meals, protein, dishes, snack, snackId, total }>.
  * meals — записи журналу Печі { date, kcal, protein } (на одну порцію; дата — коли приготовано).
- * Перекуси за день D — відповідь із зважування наступного ранку (snackYesterday у записі D+1).
+ * Перекуси за день D — відповідь із зважування наступного ранку (snackYesterday у записі D+1),
+ * а поки її немає — те, що записано вдень (treats: { 'YYYY-MM-DD': { t, o } }).
  * snack = null, якщо відповіді немає; total = страви + перекус (перекус невідомий — лише страви).
  */
-export function intakeByDay(meals = [], weights = []) {
+export function intakeByDay(meals = [], weights = [], treats = {}) {
   const out = new Map();
   const day = (date) => {
     if (!out.has(date)) out.set(date, { meals: 0, protein: 0, dishes: 0, snack: null, snackId: '', total: 0 });
@@ -205,10 +229,18 @@ export function intakeByDay(meals = [], weights = []) {
     d.protein += Number(m.protein) || 0;
     d.dishes += 1;
   }
+  for (const [date, x] of Object.entries(treats || {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !x) continue;
+    const code = snackCode(Number(x.t) || 0, Number(x.o) || 0);
+    const d = day(date);
+    d.snack = parseSnack(code).kcal;
+    d.snackId = code;
+  }
   for (const w of weights) {
-    if (!w.date || !(w.snackYesterday in SNACK_KCAL)) continue;
+    const s = w.date && parseSnack(w.snackYesterday);
+    if (!s) continue;
     const d = day(addDays(w.date, -1));
-    d.snack = SNACK_KCAL[w.snackYesterday];
+    d.snack = s.kcal;
     d.snackId = w.snackYesterday;
   }
   for (const d of out.values()) d.total = d.meals + (d.snack || 0);

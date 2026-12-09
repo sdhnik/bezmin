@@ -1,31 +1,41 @@
 import { useState } from 'preact/hooks';
-import { Ico } from './components.jsx';
+import { Ico, Sheet } from './components.jsx';
 import { WeekChart } from './charts.jsx';
-import { fmtKg, fmtSigned, fmtKcal, parseKg, SNACK_NAME, LOAD_NAME, plural } from './format.js';
+import { fmtKg, fmtSigned, fmtKcal, parseKg, LOAD_NAME, plural, portions, snackText } from './format.js';
+import { parseSnack, snackCode, TREAT_KCAL, OUT_KCAL } from '../core/model.js';
 
 const BASE = import.meta.env.BASE_URL;
-const SNACKS = [
-  { id: 'none', name: 'Ні', sub: 'нічого', tint: '#E8F3E5' },
-  { id: 'small', name: 'Малий', sub: 'фрукт чи йогурт', tint: '#FFF4DC', img: 'apple' },
-  { id: 'medium', name: 'Середній', sub: 'жменя горіхів', tint: '#F6EFE4', img: 'nuts' },
-  { id: 'large', name: 'Великий', sub: 'бутерброд, випічка', tint: '#F8ECDD', img: 'croissant' },
-  { id: 'out', name: 'Їв поза домом', sub: 'кафе, гості, ≈ 800 ккал', tint: '#FBE9E4', img: 'pizza', wide: true },
+const icon = (name) => `${BASE}icons/items/${name}.webp`;
+const EXAMPLES = [
+  { name: 'Шматок торта', sub: 'звичайний, як у кафе', img: 'cake', tint: '#FBE9E4' },
+  { name: 'Пів плитки шоколаду', sub: '50 г', img: 'choco', tint: '#F6EFE4' },
+  { name: '3 печива', sub: 'або 2 великі', img: 'cookie', tint: '#FFF4DC' },
+  { name: 'Булочка чи круасан', sub: 'одна штука', img: 'croissant', tint: '#F8ECDD' },
+  { name: 'Жменя горіхів', sub: '≈ 40 г', img: 'nuts', tint: '#F6EFE4' },
+  { name: 'Морозиво', sub: 'ріжок або 2 кульки', img: 'ice_cream', tint: '#E8F0F8' },
+  { name: '5 цукерок', sub: 'шоколадних', img: 'candy', tint: '#FBE9E4' },
+  { name: 'Шматок піци', sub: 'один трикутник', img: 'pizza', tint: '#FFF4DC' },
 ];
 
-/** Ранок: вага й перекуси; після запису — підсумок дня. */
-export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, calib, eaten, load, loadChanged, onSave, onTrend, onLoad }) {
+/** Ранок: вага й ласощі за вчора; після запису — ласощі сьогодні й підсумок дня. */
+export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, calib, eaten, load, loadChanged, treatsToday, treatsYesterday, onSave, onTreats, onTrend, onLoad }) {
   const [editing, setEditing] = useState(false);
+  const [help, setHelp] = useState(false);
+  const helpSheet = help && <PortionSheet onClose={() => setHelp(false)} />;
   if (entry && !editing) {
+    const said = parseSnack(entry.snackYesterday);
     return (
       <>
         <section class="card done">
           <span class="done-ico"><Ico name="check" color="#2E7D57" width={2.2} /></span>
           <span class="done-text">
             <b>Записано: {fmtKg(entry.kg)} кг</b>
-            <small>Вчора {SNACK_NAME[entry.snackYesterday] || 'перекуси не вказано'}</small>
+            <small>Вчора {said ? snackText(said) : 'перекуси не вказано'}</small>
           </span>
           <button class="link-btn" onClick={() => setEditing(true)}>Виправити</button>
         </section>
+
+        <TreatsToday n={treatsToday?.t || 0} onSet={(t) => onTreats(t)} onHelp={() => setHelp(true)} />
 
         {eaten && <Eaten eaten={eaten} />}
 
@@ -44,16 +54,27 @@ export function TodayScreen({ today, entry, lastKg, series, trendNow, rate, cali
 
         {!calib.done && <Calibration calib={calib} />}
         <LoadRow load={load} changed={loadChanged} onLoad={onLoad} />
+        {helpSheet}
       </>
     );
   }
-  return <EntryForm key={entry?.date || 'new'} entry={entry} lastKg={lastKg} load={load} loadChanged={loadChanged} onLoad={onLoad} onCancel={entry ? () => setEditing(false) : null}
-    onSave={async (v) => { await onSave(v); setEditing(false); }} />;
+  return (
+    <>
+      <EntryForm key={entry?.date || 'new'} entry={entry} lastKg={lastKg} load={load} loadChanged={loadChanged} onLoad={onLoad} treatsYesterday={treatsYesterday}
+        onHelp={() => setHelp(true)} onCancel={entry ? () => setEditing(false) : null}
+        onSave={async (v) => { await onSave(v); setEditing(false); }} />
+      {helpSheet}
+    </>
+  );
 }
 
-function EntryForm({ entry, lastKg, load, loadChanged, onLoad, onSave, onCancel }) {
+function EntryForm({ entry, lastKg, load, loadChanged, treatsYesterday, onLoad, onSave, onCancel, onHelp }) {
   const [text, setText] = useState(fmtKg(entry?.kg ?? lastKg ?? null).replace('—', ''));
-  const [snack, setSnack] = useState(entry?.snackYesterday || null);
+  // Вчорашні ласощі: те, що вже відповіли, або те, що записали вдень.
+  const said = entry ? parseSnack(entry.snackYesterday) : null;
+  const day = treatsYesterday || null;
+  const [treats, setTreats] = useState(said ? said.treats : day?.t || 0);
+  const [out, setOut] = useState(said ? said.out : day?.o || 0);
   const [busy, setBusy] = useState(false);
   const kg = parseKg(text);
   const step = (d) => {
@@ -62,7 +83,7 @@ function EntryForm({ entry, lastKg, load, loadChanged, onLoad, onSave, onCancel 
   };
   const save = async () => {
     setBusy(true);
-    try { await onSave({ kg, snackYesterday: snack }); } finally { setBusy(false); }
+    try { await onSave({ kg, snackYesterday: snackCode(treats, out) }); } finally { setBusy(false); }
   };
   return (
     <>
@@ -81,28 +102,87 @@ function EntryForm({ entry, lastKg, load, loadChanged, onLoad, onSave, onCancel 
         <p>{lastKg != null ? `Попереднє зважування ${fmtKg(lastKg)} кг` : 'Перше зважування — вранці, до сніданку'}</p>
       </section>
 
-      <section class="card">
-        <div class="card-h"><h2>Вчора були перекуси?</h2></div>
-        <p class="hint" style={{ padding: 0, marginTop: 4 }}>Те, що не готувалося в Печі. Розмір на око: похибку вирівняє тренд ваги.</p>
-        <div class="snacks">
-          {SNACKS.map((s) => (
-            <button key={s.id} class={`choice${s.wide ? ' wide' : ''}`} aria-pressed={snack === s.id ? 'true' : 'false'} onClick={() => setSnack(s.id)}>
-              <span class="choice-ico" style={{ background: s.tint }}>
-                {s.img ? <img src={`${BASE}icons/items/${s.img}.webp`} alt="" /> : <Ico name="check" color="#3FA374" width={2.2} size={20} />}
-              </span>
-              <span><b>{s.name}</b><small>{s.sub}</small></span>
-            </button>
-          ))}
+      <section class="card treats">
+        <div class="card-h">
+          <h2>Ласощі вчора</h2>
+          <button class="link-btn" style={{ minHeight: 0, padding: 0 }} onClick={onHelp}>Що таке порція?</button>
+        </div>
+        <div class="treat-row">
+          <button class="pm big" aria-label="Мінус одна порція" disabled={treats === 0} onClick={() => setTreats(Math.max(0, treats - 1))}><Ico name="minus" width={2} /></button>
+          <div class="treat-num">
+            <b>{treats}</b>
+            <small>{plural(treats, ['порція', 'порції', 'порцій'])} · ≈ {fmtKcal(treats * TREAT_KCAL)} ккал</small>
+          </div>
+          <button class="pm big accent" aria-label="Плюс одна порція" onClick={() => setTreats(treats + 1)}><Ico name="plus" color="#fff" width={2.2} /></button>
+        </div>
+        <div class="treat-hint">
+          <span class="treat-icons" aria-hidden="true">
+            {['cake', 'choco', 'cookie'].map((n) => <img key={n} src={icon(n)} alt="" />)}
+          </span>
+          <span>1 порція: шматок торта, пів плитки шоколаду, 3 печива, булочка чи жменя горіхів</span>
+        </div>
+        {!entry && day?.t > 0 && (
+          <p class="treat-note"><Ico name="check" size={16} color="#2E7D57" width={2.4} />{portions(day.t)} ви додали вчора вдень. Було ще щось? Додайте.</p>
+        )}
+        <div class="out-row">
+          <span class="choice-ico" style={{ background: '#FBE9E4' }}><img src={icon('pizza')} alt="" /></span>
+          <span class="out-text"><b>Їжа поза домом</b><small>кафе, гості · ≈ {fmtKcal(OUT_KCAL)} ккал</small></span>
+          <span class="stepper sm">
+            <button class="pm sm" aria-label="Менше разів поза домом" disabled={out === 0} onClick={() => setOut(Math.max(0, out - 1))}><Ico name="minus" size={16} width={2} /></button>
+            <b>{out}</b>
+            <button class="pm sm plus" aria-label="Більше разів поза домом" onClick={() => setOut(out + 1)}><Ico name="plus" size={16} color="#fff" width={2} /></button>
+          </span>
         </div>
       </section>
 
       <LoadRow load={load} changed={loadChanged} onLoad={onLoad} />
 
-      <button class="btn-big" disabled={!kg || !snack || busy} onClick={save}>
-        {!kg ? 'Введіть вагу' : !snack ? 'Оберіть, чи були перекуси' : busy ? 'Записую…' : 'Записати'}
+      <button class="btn-big" disabled={!kg || busy} onClick={save}>
+        {!kg ? 'Введіть вагу' : busy ? 'Записую…' : 'Записати'}
       </button>
+      {!entry && <p class="hint center">Нічого не було? Просто «Записати» з нулем.</p>}
       {onCancel && <button class="link-btn" onClick={onCancel}>Скасувати</button>}
     </>
+  );
+}
+
+/** Вдень: «+» одразу записує порцію ласощів на сьогодні. */
+function TreatsToday({ n, onSet, onHelp }) {
+  return (
+    <section class="card treats">
+      <div class="card-h">
+        <h2>Ласощі сьогодні</h2>
+        <button class="link-btn" style={{ minHeight: 0, padding: 0 }} onClick={onHelp}>Що таке порція?</button>
+      </div>
+      <div class="treat-day">
+        <span class="treat-icons" aria-hidden="true"><img src={icon('cake')} alt="" /><img src={icon('choco')} alt="" /></span>
+        <span class="treat-day-text"><b>{portions(n)}</b><small>≈ {fmtKcal(n * TREAT_KCAL)} ккал</small></span>
+        <button class="pm" aria-label="Мінус одна порція" disabled={n === 0} onClick={() => onSet(Math.max(0, n - 1))}><Ico name="minus" width={2} /></button>
+        <button class="pm accent" aria-label="Плюс одна порція" onClick={() => onSet(n + 1)}><Ico name="plus" color="#fff" width={2.2} /></button>
+      </div>
+      <p class="hint" style={{ padding: 0 }}>З'їли щось солодке — натисніть «+» одразу. Завтра вранці це вже буде в питанні про вчора.</p>
+    </section>
+  );
+}
+
+function PortionSheet({ onClose }) {
+  return (
+    <Sheet title={`Одна порція ≈ ${TREAT_KCAL} ккал`} sub="Рахуйте на око. Кожне з цього — одна порція:" onClose={onClose}>
+      <div class="snacks" style={{ marginTop: 0 }}>
+        {EXAMPLES.map((x) => (
+          <div key={x.img} class="choice">
+            <span class="choice-ico" style={{ background: x.tint }}><img src={icon(x.img)} alt="" /></span>
+            <span><b style={{ fontSize: 14 }}>{x.name}</b><small>{x.sub}</small></span>
+          </div>
+        ))}
+      </div>
+      <div class="note" style={{ background: 'var(--accent-soft)', marginTop: 4, fontSize: 13, lineHeight: 1.4 }}>
+        <span><b>Великий шматок чи ціла плитка</b> — 2 порції.</span>
+        <span><b>Вагаєтесь між двома числами?</b> Беріть більше.</span>
+        <span>Точність не потрібна: Безмін звіряє записане з вагою і сам підправляє норму.</span>
+      </div>
+      <button class="btn-big" style={{ background: 'var(--ink)', marginTop: 4 }} onClick={onClose}>Зрозуміло</button>
+    </Sheet>
   );
 }
 
@@ -144,11 +224,11 @@ function Eaten({ eaten }) {
           </div>
           {eaten.target && <div class={`track${d.total > eaten.target ? ' over' : ''}`}><i style={{ width: `${pct}%` }} /></div>}
           <p class="hint" style={{ padding: 0, marginTop: 8 }}>
-            {d.dishes} {plural(d.dishes, ['страва', 'страви', 'страв'])} з Печі: {fmtKcal(d.meals)} ккал, білок {Math.round(d.protein)} г{d.snack ? `; ${SNACK_NAME[d.snackId]} ≈ ${fmtKcal(d.snack)}` : ''}
+            {d.dishes} {plural(d.dishes, ['страва', 'страви', 'страв'])} з Печі: {fmtKcal(d.meals)} ккал, білок {Math.round(d.protein)} г{d.snack ? `; ${snackText(parseSnack(d.snackId))} ≈ ${fmtKcal(d.snack)}` : ''}
           </p>
         </>
       ) : (
-        <p class="hint" style={{ padding: 0, marginTop: 6 }}>Піч не записала вчора страв{d?.snack ? `, лише ${SNACK_NAME[d.snackId]} ≈ ${fmtKcal(d.snack)} ккал` : ''}. Такі дні не рахуються в норму.</p>
+        <p class="hint" style={{ padding: 0, marginTop: 6 }}>Піч не записала вчора страв{d?.snack ? `, лише ${snackText(parseSnack(d.snackId))} ≈ ${fmtKcal(d.snack)} ккал` : ''}. Такі дні не рахуються в норму.</p>
       )}
       {eaten.week && <p class="hint" style={{ padding: 0, marginTop: 4 }}>За тиждень у середньому {fmtKcal(eaten.week.avg)} ккал ({eaten.week.days} {plural(eaten.week.days, ['день', 'дні', 'днів'])} зі стравами).</p>}
     </section>

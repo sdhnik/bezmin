@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { hospoda, AuthNeeded } from '../hospoda.js';
 import { getMeta, setMeta } from '../db.js';
-import { loadLocal, syncData, saveWeight, setWeekday, setOverride, saveProfile, saveGoal, saveTarget } from '../data.js';
+import { loadLocal, syncData, saveWeight, setWeekday, setOverride, saveProfile, saveGoal, saveTarget, saveTreats } from '../data.js';
 import { todayISO, addDays, isoWeekday, daysBetween } from '../core/dates.js';
 import {
   trendSeries, weeklyRate, trendAt, weekStartOf, loadOn, weeksSummary, dailyTarget, dayTargets,
-  etaDate, calibration, profileReady, DEFAULTS, intakeByDay, measuredMaintenance, weekIntake,
+  etaDate, calibration, profileReady, DEFAULTS, intakeByDay, measuredMaintenance, weekIntake, TREAT_KCAL,
 } from '../core/model.js';
 import { Head, TabBar, SyncButton, Sheet } from './components.jsx';
 import { TodayScreen } from './TodayScreen.jsx';
@@ -15,7 +15,7 @@ import { TrainingScreen, DaySheet } from './TrainingScreen.jsx';
 import { ProfileForm } from './ProfileForm.jsx';
 import { SettingsSheet } from './SettingsSheet.jsx';
 import { WelcomeScreen } from './WelcomeScreen.jsx';
-import { fmtToday, fmtKg } from './format.js';
+import { fmtToday, fmtKg, fmtKcal, portions } from './format.js';
 
 const AUTH = 'Потрібно увійти в Google';
 
@@ -115,8 +115,8 @@ export function App() {
     const kgWeek = trendAt(series, addDays(weekStart, -1)) ?? trendNow;
     const prev = data.targets.find((t) => t.weekStart === addDays(weekStart, -7))?.targetKcalDay ?? null;
     const goal = data.goal;
-    // З'їдене: страви з журналу Печі + перекуси з ранкових відповідей. Виміряна норма — від початку тижня.
-    const intake = intakeByDay(data.meals || [], data.weights);
+    // З'їдене: страви з журналу Печі + ласощі (ранкові відповіді або записане вдень). Виміряна норма — від початку тижня.
+    const intake = intakeByDay(data.meals || [], data.weights, data.treats);
     const measured = measuredMaintenance(series, intake, weekStart);
     const target = goal ? dailyTarget({ kg: kgWeek, profile: data.profile, week: data.week, goal, prev, date: today, settings: { floorKcalDay: data.floorKcalDay }, measured: measured.value }) : null;
     // Ціль на вчора: ціль того тижня з урахуванням навантаження дня.
@@ -206,7 +206,13 @@ export function App() {
 
       {tab === 'today' && (
         <TodayScreen today={today} entry={derived.entry} lastKg={derived.lastKg} series={derived.series} trendNow={derived.trendNow}
-          rate={derived.rate} calib={derived.calib} eaten={derived.eaten} load={todayLoad} loadChanged={todayLoad !== data.week[isoWeekday(today)]}
+          rate={derived.rate} calib={derived.calib} eaten={derived.eaten} load={todayLoad}
+          treatsToday={data.treats?.[today]} treatsYesterday={data.treats?.[addDays(today, -1)]}
+          onTreats={async (t) => {
+            const o = data.treats?.[today]?.o || 0;
+            await act((d) => saveTreats(hospoda, d, today, { t, o }));
+            showToast(`Записано: ${portions(t)} сьогодні ≈ ${fmtKcal(t * TREAT_KCAL)} ккал`);
+          }} loadChanged={todayLoad !== data.week[isoWeekday(today)]}
           onTrend={() => setTab('trend')} onLoad={() => setSheet({ kind: 'day', date: today })}
           onSave={async ({ kg, snackYesterday }) => { await act((d) => saveWeight(hospoda, d, { date: today, kg, snackYesterday })); showToast('Записано'); }} />
       )}

@@ -56,3 +56,15 @@ export const parseKg = (s) => {
   const n = Number(String(s).trim().replace(',', '.'));
   return Number.isFinite(n) && n > 20 && n < 400 ? Math.round(n * 10) / 10 : null;
 };
+
+export const portions = (n) => `${n} ${plural(n, ['порція', 'порції', 'порцій'])}`;
+
+/** Відповідь про перекуси словами: «2 порції ласощів», «ласощі 1 порція, поза домом 1 раз», «без ласощів». */
+export function snackText(s) {
+  if (!s) return '';
+  if (s.legacy) return SNACK_NAME[s.legacy];
+  const parts = [];
+  if (s.treats > 0) parts.push(`${portions(s.treats)} ласощів`);
+  if (s.out > 0) parts.push(`поза домом ${s.out} ${plural(s.out, ['раз', 'рази', 'разів'])}`);
+  return parts.length ? parts.join(', ') : 'без ласощів';
+}

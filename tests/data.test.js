@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { _reset } from '../src/db.js';
-import { EMPTY, fromSheet, loadLocal, saveWeight, setWeekday, setOverride, saveTarget, syncData } from '../src/data.js';
+import { EMPTY, fromSheet, loadLocal, saveWeight, setWeekday, setOverride, saveTarget, syncData, saveTreats } from '../src/data.js';
 
 /** Імітація ядра: черга змін і таблиця в пам'яті. */
 function fakeHospoda(sheet = {}, { signedIn = true, sheetId = 'S1' } = {}) {
@@ -119,5 +119,18 @@ describe('журнал Печі', () => {
     ] });
     expect(d.meals).toEqual([{ id: 'a-0', date: '2026-12-04', kcal: 620, protein: 45 }]);
     expect(fromSheet({}, d).meals).toEqual(d.meals);
+  });
+
+  it('ласощі вдень: рядок bezmin.treats, лише останні 3 тижні', async () => {
+    const h = fakeHospoda();
+    let d = { ...EMPTY, treats: { '2026-11-01': { t: 5, o: 0 }, '2026-12-08': { t: 1, o: 1 } } };
+    d = await saveTreats(h, d, '2026-12-09', { t: 2 });
+    d = await saveTreats(h, d, '2026-12-09', { t: 3 });
+    expect(d.treats).toEqual({ '2026-12-08': { t: 1, o: 1 }, '2026-12-09': { t: 3, o: 0 } });
+    await h.sync();
+    expect(h.tabs.settings).toHaveLength(1);
+    expect(JSON.parse(h.tabs.settings[0].value)).toEqual(d.treats);
+    expect(fromSheet({ settings: h.tabs.settings }).treats).toEqual(d.treats);
+    expect((await loadLocal()).treats).toEqual(d.treats);
   });
 });
