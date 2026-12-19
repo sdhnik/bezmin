@@ -23,6 +23,9 @@ export const EMPTY = {
   goal: null,
   treats: {},
   floorKcalDay: DEFAULTS.floorKcalDay,
+  // Ключі змін, які ще можуть чекати в черзі ядра (PK-04): 'weights:дата', 'overrides:дата', 'week:день',
+  // 'targets:понеділок', 'profile', 'goal', 'treats'. Поки черга ядра не порожня, таблиця їх не перезаписує.
+  unsent: [],
 };
 
 const num = (v) => {
@@ -46,6 +49,30 @@ export async function loadLocal() {
 }
 
 const save = (d) => setMeta('data', d);
+
+/** Позначити зміни як ще не відправлені. */
+const mark = (d, ...keys) => ({ ...d, unsent: [...new Set([...(d.unsent || []), ...keys])] });
+
+/**
+ * Дані з таблиці + локальні зміни, які ще чекають у черзі ядра (PK-04). Інакше вага чи розклад,
+ * що стоять у черзі за зміною, якої це ядро не знає, зникли б з екрана до її відправки.
+ * Для таких ключів береться локальне значення (і відсутність — для прибраного override).
+ */
+export function keepUnsent(next, local) {
+  const keys = local.unsent || [];
+  if (!keys.length) return next;
+  const out = { ...next, unsent: keys, week: { ...next.week } };
+  const byDate = (list, date) => list.filter((x) => x.date !== date);
+  for (const k of keys) {
+    const [kind, id] = k.split(':');
+    if (kind === 'weights') out.weights = [...byDate(out.weights, id), ...local.weights.filter((w) => w.date === id)];
+    else if (kind === 'overrides') out.overrides = [...byDate(out.overrides, id), ...local.overrides.filter((o) => o.date === id)];
+    else if (kind === 'targets') out.targets = [...out.targets.filter((t) => t.weekStart !== id), ...local.targets.filter((t) => t.weekStart === id)];
+    else if (kind === 'week') { out.week[id] = local.week[id]; out.weekSet = out.weekSet || local.weekSet; }
+    else if (kind === 'profile' || kind === 'goal' || kind === 'treats') out[kind] = local[kind];
+  }
+  return out;
+}
 
 /** Рядки таблиці → локальний стан. */
 export function fromSheet(r, prev = EMPTY) {
@@ -90,13 +117,29 @@ export async function syncData(h, local) {
   if (!st.signedIn) throw new AuthNeeded();
   await h.sync();
   const r = await h.read(['weights', 'trainingWeek', 'trainingOverrides', 'dietTarget', 'settings', 'cooklog']);
-  const next = fromSheet(Object.fromEntries(Object.entries(r).map(([k, rows]) => [k, rows.map(strip)])), local);
-  // Профіль, ціль і розклад, внесені до першого входу, ще не в таблиці — відправляємо їх.
+  // Черга ядра порожня — усе відправлено, таблиця є правдою. Інше (утримане, помилка) — локальні зміни лишаються.
+  const queued = (await h.status()).pending > 0;
+  const sheetData = fromSheet(Object.fromEntries(Object.entries(r).map(([k, rows]) => [k, rows.map(strip)])), local);
+  const next = queued ? keepUnsent(sheetData, local) : { ...sheetData, unsent: [] };
+  // Профіль, ціль і ласощі, внесені до першого входу, ще не в таблиці — відправляємо їх.
+  // Лише один раз: ключ стає «невідправленим» (unsent), і поки він там (зміна ще в черзі ядра, наприклад
+  // за незнайомою зміною іншого застосунку), повторна синхронізація не ставить ту саму зміну знову.
   const remote = new Set(r.settings.filter((s) => s.value).map((s) => s.id));
-  let more = false;
-  if (local.profile && !remote.has('bezmin.profile')) { more = true; await h.upsert('settings', { id: 'bezmin.profile', value: JSON.stringify(local.profile) }); }
-  if (local.goal && !remote.has('bezmin.goal')) { more = true; await h.upsert('settings', { id: 'bezmin.goal', value: JSON.stringify(local.goal) }); }
-  if (Object.keys(local.treats || {}).length && !remote.has('bezmin.treats')) { more = true; next.treats = local.treats; await h.upsert('settings', { id: 'bezmin.treats', value: JSON.stringify(local.treats) }); }
+  const already = new Set(queued ? local.unsent || [] : []); // черга порожня — усе попереднє вже відправлено
+  const added = [];
+  const carry = async (key, value) => {
+    if (remote.has(`bezmin.${key}`) || already.has(key)) return;
+    added.push(key);
+    await h.upsert('settings', { id: `bezmin.${key}`, value: JSON.stringify(value) });
+  };
+  if (local.profile) await carry('profile', local.profile);
+  if (local.goal) await carry('goal', local.goal);
+  if (Object.keys(local.treats || {}).length) {
+    if (!remote.has('bezmin.treats')) next.treats = local.treats;
+    await carry('treats', local.treats);
+  }
+  const more = added.length > 0;
+  if (more) next.unsent = [...new Set([...(next.unsent || []), ...added])];
   await save(next);
   if (more) await h.sync();
   return next;
@@ -105,7 +148,7 @@ export async function syncData(h, local) {
 /** Запис ваги за день (повторний запис того ж дня замінює попередній). */
 export async function saveWeight(h, d, { date, kg, snackYesterday }) {
   const row = { id: date, date, kg, snackYesterday, createdAt: new Date().toISOString() };
-  const next = { ...d, weights: [...d.weights.filter((w) => w.date !== date), row] };
+  const next = mark({ ...d, weights: [...d.weights.filter((w) => w.date !== date), row] }, `weights:${date}`);
   await save(next);
   await h.upsert('weights', row);
   return next;
@@ -116,7 +159,7 @@ export async function saveTreats(h, d, date, { t = 0, o = 0 }) {
   const keep = addDays(date, -21);
   const treats = Object.fromEntries(Object.entries(d.treats || {}).filter(([k]) => k >= keep && k !== date));
   treats[date] = { t: Math.max(0, t | 0), o: Math.max(0, o | 0) };
-  const next = { ...d, treats };
+  const next = mark({ ...d, treats }, 'treats');
   await save(next);
   await h.upsert('settings', { id: 'bezmin.treats', value: JSON.stringify(treats) });
   return next;
@@ -124,7 +167,7 @@ export async function saveTreats(h, d, date, { t = 0, o = 0 }) {
 
 /** Звичайний тиждень: навантаження дня тижня (1 = понеділок). */
 export async function setWeekday(h, d, weekday, load) {
-  const next = { ...d, week: { ...d.week, [weekday]: load }, weekSet: true };
+  const next = mark({ ...d, week: { ...d.week, [weekday]: load }, weekSet: true }, ...(d.weekSet ? [`week:${weekday}`] : [1, 2, 3, 4, 5, 6, 7].map((i) => `week:${i}`)));
   await save(next);
   if (!d.weekSet) {
     // Перший запис розкладу — усі сім днів, щоб Піч бачила повний тиждень.
@@ -138,7 +181,7 @@ export async function setWeekday(h, d, weekday, load) {
 /** Зміна конкретного дня; null — повернути як у звичайному тижні. */
 export async function setOverride(h, d, date, load) {
   const rest = d.overrides.filter((o) => o.date !== date);
-  const next = { ...d, overrides: load ? [...rest, { id: date, date, load }] : rest };
+  const next = mark({ ...d, overrides: load ? [...rest, { id: date, date, load }] : rest }, `overrides:${date}`);
   await save(next);
   if (load) await h.upsert('trainingOverrides', { id: date, date, load });
   else await h.remove('trainingOverrides', { id: date });
@@ -146,14 +189,14 @@ export async function setOverride(h, d, date, load) {
 }
 
 export async function saveProfile(h, d, profile) {
-  const next = { ...d, profile };
+  const next = mark({ ...d, profile }, 'profile');
   await save(next);
   await h.upsert('settings', { id: 'bezmin.profile', value: JSON.stringify(profile) });
   return next;
 }
 
 export async function saveGoal(h, d, goal) {
-  const next = { ...d, goal };
+  const next = mark({ ...d, goal }, 'goal');
   await save(next);
   await h.upsert('settings', { id: 'bezmin.goal', value: JSON.stringify(goal) });
   return next;
@@ -165,7 +208,7 @@ export async function saveTarget(h, d, row) {
   const same = old && ['targetKcalDay', 'proteinMinG', 'loadBonus', 'phase', 'goalKg', 'ratePctWeek'].every((k) => String(old[k] ?? '') === String(row[k] ?? ''));
   if (same) return d;
   const full = { id: row.weekStart, ...row };
-  const next = { ...d, targets: [...d.targets.filter((t) => t.weekStart !== row.weekStart), full] };
+  const next = mark({ ...d, targets: [...d.targets.filter((t) => t.weekStart !== row.weekStart), full] }, `targets:${row.weekStart}`);
   await save(next);
   await h.upsert('dietTarget', full);
   return next;

@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { hospoda, AuthNeeded } from '../hospoda.js';
-import { getMeta, setMeta } from '../db.js';
+import { getMeta, setMeta, bezminStorage, onBezminStorage } from '../db.js';
+import { onStorageEvent } from 'hospoda-core';
+import { updateState, onUpdate, applyUpdate } from '../update.js';
+import { noticeOf, heldText } from '../notice.js';
 import { loadLocal, syncData, saveWeight, setWeekday, setOverride, saveProfile, saveGoal, saveTarget, saveTreats } from '../data.js';
 import { todayISO, addDays, isoWeekday, daysBetween } from '../core/dates.js';
 import {
   trendSeries, weeklyRate, trendAt, weekStartOf, loadOn, weeksSummary, dailyTarget, dayTargets,
   etaDate, calibration, profileReady, DEFAULTS, intakeByDay, measuredMaintenance, weekIntake, TREAT_KCAL,
 } from '../core/model.js';
-import { Head, TabBar, SyncButton, Sheet } from './components.jsx';
+import { Head, TabBar, SyncButton, Sheet, Notice } from './components.jsx';
 import { TodayScreen } from './TodayScreen.jsx';
 import { TrendScreen } from './TrendScreen.jsx';
 import { GoalScreen } from './GoalScreen.jsx';
@@ -30,6 +33,9 @@ export function App() {
   const [profileLater, setProfileLater] = useState(false);
   const [today, setToday] = useState(todayISO());
   const syncing = useRef(false);
+  // Оновлення й сумісність (PK-04): «Є нова версія», база лише для читання, стара вкладка.
+  const [compat, setCompat] = useState({ update: updateState(), storageEvent: '' });
+  const [fatal, setFatal] = useState(null); // база цього пристрою незнайома цій версії
   const dataRef = useRef(null);
   const toastTimer = useRef(null);
   dataRef.current = data;
@@ -55,8 +61,11 @@ export function App() {
       if (next) setData(next);
       const lastSync = new Date().toISOString();
       await setMeta('lastSync', lastSync);
-      setSync({ status: 'ok', error: null, lastSync });
-      if (manual) showToast('Синхронізовано');
+      // Частина змін чекає (оновлення чи виправлення): не кажемо «Синхронізовано».
+      const st2 = await hospoda.status();
+      const msg = st2.held ? heldText(st2.held, st2.heldReason) : null;
+      setSync({ status: st2.held ? 'held' : 'ok', error: msg, lastSync });
+      if (manual) showToast(msg || 'Синхронізовано');
     } catch (e) {
       const auth = e instanceof AuthNeeded;
       setSync((x) => ({ ...x, status: auth ? 'auth' : 'error', error: auth ? AUTH : e.message || 'Не вдалося синхронізувати' }));
@@ -68,14 +77,23 @@ export function App() {
 
   // Старт: локальна копія одразу, потім тиха синхронізація.
   useEffect(() => {
+    const stopUpdate = onUpdate((update) => setCompat((c) => ({ ...c, update })));
+    const onStorage = (e) => setCompat((c) => ({ ...c, storageEvent: e.type === 'incompatible' ? c.storageEvent : e.type }));
+    const stopCore = onStorageEvent(onStorage);
+    const stopLocal = onBezminStorage(onStorage);
     (async () => {
       const [d, w, last, acc] = await Promise.all([loadLocal(), getMeta('welcomed'), getMeta('lastSync'), hospoda.init().catch(() => hospoda.status())]);
       setData(d);
+      // База відкрилась: «закрийте інші вкладки» більше не актуальне.
+      setCompat((c) => (c.storageEvent === 'blocked' ? { ...c, storageEvent: '' } : c));
       setWelcomed(!!w || !!acc.email || !!d.profile || d.weights.length > 0);
       setSync((x) => ({ ...x, lastSync: last ?? null }));
       setAccount(acc);
       if (acc.sheetId) runSync();
-    })();
+    })().catch((err) => {
+      // Порожнього екрана не буде: показуємо, що потрібне оновлення.
+      if (err?.name === 'UpdateRequired') setFatal(err); else throw err;
+    });
     const wake = () => {
       if (document.visibilityState !== 'visible') return;
       setToday(todayISO());
@@ -84,12 +102,19 @@ export function App() {
     document.addEventListener('visibilitychange', wake);
     // Токен Google живе годину: перший дотик після паузи сам продовжує вхід, без кнопки «Увійти».
     const stopKeep = hospoda.keepSignedIn(() => runSync());
-    return () => { stopKeep(); document.removeEventListener('visibilitychange', wake); };
+    return () => { stopKeep(); stopUpdate(); stopCore(); stopLocal(); document.removeEventListener('visibilitychange', wake); };
   }, []);
 
   // Зміна → локально, у чергу ядра, і спроба відправити.
+  // Не вдалося (наприклад, ця версія не може писати в базу) — кажемо про це; форма лишається з введеним.
   const act = async (fn) => {
-    const next = await fn(dataRef.current);
+    let next;
+    try {
+      next = await fn(dataRef.current);
+    } catch (err) {
+      showToast(err?.message || 'Не вдалося зберегти');
+      throw err;
+    }
     dataRef.current = next;
     setData(next);
     await refreshAccount();
@@ -160,13 +185,22 @@ export function App() {
     saveTarget(hospoda, data, row).then((next) => { if (next !== data) { dataRef.current = next; setData(next); refreshAccount(); } });
   }, [derived?.target?.target, derived?.target?.proteinMinG, derived?.target?.source, data?.goal?.goalKg, data?.goal?.ratePct, derived?.weekStart]);
 
-  if (!data || !derived) return <div class="screen" />;
+  const notice = noticeOf('Безмін', { ...compat, localAccess: bezminStorage().access, coreAccess: account.storage?.access, writeBlockedBy: account.writeBlockedBy, held: account.held || 0, heldReason: account.heldReason || '' });
+  const onNotice = () => (notice?.action === 'update' ? applyUpdate() : window.location.reload());
+  if (fatal) return <main class="screen no-tabs"><Notice notice={notice || { text: 'Потрібне оновлення', small: fatal.message }} onAction={onNotice} /></main>;
+  // Поки база відкривається (наприклад, її тримає стара вкладка) — плашка замість порожнього екрана.
+  if (!data || !derived) return <div class="screen">{notice && <Notice notice={notice} onAction={onNotice} />}</div>;
 
   const connected = !!account.sheetId;
   const syncBtn = <SyncButton pending={account.pending} connected={connected} status={sync.status} onClick={() => setSheet({ kind: 'settings' })} />;
 
   if (!welcomed) {
-    return <WelcomeScreen onSignIn={signIn} onStart={async () => { await setMeta('welcomed', true); setWelcomed(true); }} />;
+    return (
+      <>
+        <Notice notice={notice} onAction={onNotice} />
+        <WelcomeScreen onSignIn={signIn} onStart={async () => { await setMeta('welcomed', true); setWelcomed(true); }} />
+      </>
+    );
   }
 
   if (!data.profile && !profileLater) {
@@ -203,6 +237,8 @@ export function App() {
   return (
     <main class="screen">
       <Head title={titles[tab][0]} sub={titles[tab][1]} right={syncBtn} />
+      {/* Лише коли не відкрито форму: плашка не спокушає перезавантажити посеред введення. */}
+      {!sheet && <Notice notice={notice} onAction={onNotice} />}
 
       {tab === 'today' && (
         <TodayScreen today={today} entry={derived.entry} lastKg={derived.lastKg} series={derived.series} trendNow={derived.trendNow}

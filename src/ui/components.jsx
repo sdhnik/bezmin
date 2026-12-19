@@ -54,6 +54,17 @@ export function TabBar({ tab, onTab }) {
 }
 
 /** Кнопка синхронізації в шапці: хмаринка з галочкою, лічильником або знаком помилки. */
+/** Плашка про оновлення й сумісність (PK-04). Дія — лише з дотику. */
+export function Notice({ notice, onAction }) {
+  if (!notice) return null;
+  return (
+    <div class="notice" role="status">
+      <span><b>{notice.text}</b><small>{notice.small}</small></span>
+      {notice.action && <button onClick={onAction}>{notice.button}</button>}
+    </div>
+  );
+}
+
 export function SyncButton({ pending, connected, status, onClick }) {
   const error = connected && (status === 'error' || status === 'auth');
   const label = !connected ? 'Вхід і синхронізація' : status === 'auth' ? 'Увійти в Google' : error ? 'Помилка синхронізації' : status === 'syncing' ? 'Синхронізую…' : pending ? `${pending} змін чекають` : 'Синхронізовано';

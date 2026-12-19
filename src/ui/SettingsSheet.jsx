@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { VERSION as CORE_VERSION } from 'hospoda-core';
 import { Sheet, GoogleButton } from './components.jsx';
 
 const fmtTime = (iso) => {
@@ -19,6 +20,7 @@ export function SettingsSheet({ account, sync, pending, onClose, onSignIn, onSyn
         <div class="fact"><span>Таблиця</span><b>{connected ? <a href={`https://docs.google.com/spreadsheets/d/${account.sheetId}/edit`} target="_blank" rel="noopener">«Господа» <span aria-hidden="true">↗</span></a> : 'не підключено'}</b></div>
         <div class="fact"><span>Синхронізація</span><b>{fmtTime(sync.lastSync)}</b></div>
         {pending > 0 && <div class="fact"><span>Чекає запису</span><b>{pending}</b></div>}
+        {sync.status === 'held' && <div class="fact"><span>Відправлено не все</span><b style={{ color: 'var(--urgent)' }}>{sync.error}</b></div>}
         {sync.status === 'error' && <div class="fact"><span>Помилка</span><b style={{ color: 'var(--urgent)' }}>{sync.error}</b></div>}
       </div>
       {!connected || !account.signedIn ? (
@@ -31,7 +33,7 @@ export function SettingsSheet({ account, sync, pending, onClose, onSignIn, onSyn
       )}
       <button class="btn-soft" onClick={onProfile}>Профіль: зріст, рік, стать</button>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <small class="muted">Версія {__APP_VERSION__}</small>
+        <small class="muted">Безмін {__APP_VERSION__} · ядро {CORE_VERSION}</small>
         {account.email && (confirmOff
           ? <button class="link-btn danger" onClick={() => { setConfirmOff(false); onSignOut(); }}>Так, вийти</button>
           : <button class="link-btn danger" onClick={() => setConfirmOff(true)}>Вийти з Google</button>)}
