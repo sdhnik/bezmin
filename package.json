@@ -1,7 +1,7 @@
 {
   "name": "bezmin",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Безмін — вага, тренд і добова ціль",
   "scripts": {
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@fontsource/onest": "^5.3.1",
-    "hospoda-core": "git+https://github.com/sdhnik/hospoda.git#1.13.0",
+    "hospoda-core": "git+https://github.com/sdhnik/hospoda.git#1.17.0",
     "idb": "^8.0.4",
     "preact": "^10.29.8"
   },
